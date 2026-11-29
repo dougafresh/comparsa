@@ -715,6 +715,7 @@ function loadEventsFromCMS() {
         workshop: sd.workshop === 'true' || sd.workshop === 'True' ? true : undefined,
         qa: sd.qa === 'true' || sd.qa === 'True' ? true : undefined,
         moderator: (sd.moderator || '').trim() || null,   // optional Q&A moderator
+        qaParticipants: (sd.qaParticipants || '').trim() || null,   // "role:g:Name;…"
         encore: sd.encore === 'true' || sd.encore === 'True' ? true : undefined,
         // Optional per-screening pin (satellite venues / sedes alternas).
         // When lat+lng are set this screening gets its OWN map marker;
@@ -1708,6 +1709,64 @@ function buildModeratorLine(names) {
   return `<span class="qa-moderator" style="display:block;font-size:0.92em;opacity:0.8;margin-top:2px;">${t('qaModeratedBy', { name: escapeHtml(list.join(' & ')) })}</span>`;
 }
 
+// "Q&A with <participants>, moderated by <name>" line under a showtime row.
+// rows: screening objects (one row, or a same-day group). Participants are
+// parsed from "role:g:Name;…" (see sync-all-events.py QA_PEOPLE).
+const QA_ROLE_ORDER = ['director', 'producer', 'cinematographer', 'participant', 'protagonist'];
+const QA_ROLE_WORDS = {
+  en: { director: ['director', 'directors'], producer: ['producer', 'producers'],
+        cinematographer: ['cinematographer', 'cinematographers'],
+        participant: ['film participant', 'film participants'],
+        protagonist: ['film protagonist', 'film protagonists'] },
+  // [m sg, f sg, m/mixed pl, f pl]
+  es: { director: ['el director', 'la directora', 'los directores', 'las directoras'],
+        producer: ['el productor', 'la productora', 'los productores', 'las productoras'],
+        cinematographer: ['el director de fotografía', 'la directora de fotografía', 'los directores de fotografía', 'las directoras de fotografía'],
+        participant: ['el participante', 'la participante', 'los participantes', 'las participantes'],
+        protagonist: ['el protagonista', 'la protagonista', 'los protagonistas', 'las protagonistas'] },
+};
+function joinList(items) {
+  const and = currentLang === 'es' ? ' y ' : ' and ';
+  if (items.length <= 1) return items.join('');
+  return items.slice(0, -1).join(', ') + and + items[items.length - 1];
+}
+function parseQAParticipants(str) {
+  return String(str || '').split(';').map(x => x.trim()).filter(Boolean).map(x => {
+    const p = x.split(':');
+    if (p.length < 3) return null;
+    return { role: p[0].trim(), g: p[1].trim(), name: p.slice(2).join(':').trim() };
+  }).filter(x => x && x.name && QA_ROLE_ORDER.indexOf(x.role) >= 0);
+}
+function buildQALine(rows) {
+  const people = [], seen = {}, mods = [];
+  (rows || []).forEach(r => {
+    if (!r) return;
+    parseQAParticipants(r.qaParticipants).forEach(p => { if (!seen[p.name]) { seen[p.name] = 1; people.push(p); } });
+    const m = String(r.moderator || '').trim();
+    if (m && mods.indexOf(m) < 0) mods.push(m);
+  });
+  if (!people.length) return buildModeratorLine(mods);
+  const lang = currentLang === 'es' ? 'es' : 'en';
+  const groups = [];
+  QA_ROLE_ORDER.forEach(role => {
+    const ps = people.filter(p => p.role === role);
+    if (!ps.length) return;
+    const names = joinList(ps.map(p => escapeHtml(p.name)));
+    let word;
+    if (lang === 'es') {
+      const allF = ps.every(p => p.g === 'f');
+      const w = QA_ROLE_WORDS.es[role];
+      word = ps.length === 1 ? (allF ? w[1] : w[0]) : (allF ? w[3] : w[2]);
+    } else {
+      word = QA_ROLE_WORDS.en[role][ps.length === 1 ? 0 : 1];
+    }
+    groups.push(word + ' ' + names);
+  });
+  let txt = (lang === 'es' ? 'Q&A con ' : 'Q&A with ') + joinList(groups);
+  if (mods.length) txt += (lang === 'es' ? ', moderado por ' : ', moderated by ') + escapeHtml(mods.join(' & '));
+  return `<span class="qa-moderator qa-participants" style="display:block;font-size:0.92em;opacity:0.8;margin-top:2px;">${txt}</span>`;
+}
+
 // Build the inner HTML of a screening row (excluding the wrapping <span>).
 // Handles in-person, online-live, and online-on-demand types consistently
 // across the map popup and both card-list render sites.
@@ -1731,7 +1790,7 @@ function formatScreeningRowContent(s, ev) {
     parts.push(`${SCREENING_GLOBE_SVG}${t('liveStream')}`);
     if (s.geoLabel) parts.push(s.geoLabel);
     const qa = buildQATag(ev.id, '', s.workshop, s.qa);
-    return parts.join(' · ') + qa + buildModeratorLine([s.moderator]);
+    return parts.join(' · ') + qa + buildQALine([s]);
   }
   // In-Person (default)
   var isPast = s.dateISO && new Date(s.dateISO + 'T23:59:59') < new Date();
@@ -1743,7 +1802,7 @@ function formatScreeningRowContent(s, ev) {
   if (!isPast && ft2) parts.push(ft2);
   const vl = screeningVenueLabel(s, ev);
   if (vl) parts.push(vl);
-  return parts.join(' · ') + buildQATag(ev.id, s.venue, s.workshop, s.qa) + buildModeratorLine([s.moderator]);
+  return parts.join(' · ') + buildQATag(ev.id, s.venue, s.workshop, s.qa) + buildQALine([s]);
 }
 
 // Collapse same-day, same-venue in-person showtimes into one row:
@@ -1789,7 +1848,7 @@ function groupScreeningRows(screenings, ev) {
     if (vl) parts.push(vl);
     // Row-level tag only from the legacy venue-wide qaMap, and only when no
     // showtime in the group carries its own.
-    return parts.join(' · ') + (anyOwnQA ? '' : buildQATag(ev.id, s.venue, s.workshop)) + buildModeratorLine(g.map(x => x.moderator));
+    return parts.join(' · ') + (anyOwnQA ? '' : buildQATag(ev.id, s.venue, s.workshop)) + buildQALine(g);
   });
 }
 
