@@ -1497,7 +1497,7 @@ function checkURLParams() {
     requestAnimationFrame(() => initAllPillSliders());
     applyFilters();
     if (r === 'guatemala' && typeof map !== 'undefined' && map) {
-      map.flyTo([14.9, -90.4], 7, { animate: true, duration: 1.2 });
+      flyToGuatemala();
     }
   }
 }
@@ -1737,10 +1737,16 @@ function parseQAParticipants(str) {
     return { role: p[0].trim(), g: p[1].trim(), name: p.slice(2).join(':').trim() };
   }).filter(x => x && x.name && QA_ROLE_ORDER.indexOf(x.role) >= 0);
 }
+// Same rule as the event-level `upcoming` flag: a showtime counts until the
+// end of its day (on-demand: until the end of its End Date).
+function qaRowUpcoming(r) {
+  const iso = r.type === 'online-on-demand' ? r.endDateISO : r.dateISO;
+  return !!iso && new Date(iso + 'T23:59:59') >= new Date();
+}
 function buildQALine(rows) {
   const people = [], seen = {}, mods = [];
   (rows || []).forEach(r => {
-    if (!r) return;
+    if (!r || !qaRowUpcoming(r)) return;   // past showtimes: no Q&A line (Doug, 2026-11-29)
     parseQAParticipants(r.qaParticipants).forEach(p => { if (!seen[p.name]) { seen[p.name] = 1; people.push(p); } });
     const m = String(r.moderator || '').trim();
     if (m && mods.indexOf(m) < 0) mods.push(m);
@@ -2529,6 +2535,17 @@ document.addEventListener('keydown', e => {
 // and Seoul — wide world view so every pin is visible on load.
 const DEFAULT_MAP_BOUNDS = [[-38, -150], [62, 42]]; // Americas, Europe, Africa; Asia/Oceania intentionally cropped
 const DEFAULT_FIT_OPTIONS = { padding: [12, 12] };
+// Guatemala view: fit the Guatemalan pins (incl. per-venue pins) tightly.
+// Falls back to the highlands box if the markers aren't built yet.
+const GUATEMALA_FALLBACK_BOUNDS = [[13.9, -91.8], [15.8, -89.3]];
+function flyToGuatemala() {
+  if (typeof map === 'undefined' || !map) return;
+  const pts = (leafletMarkers || [])
+    .filter(m => m.ev && m.ev.country === 'Guatemala' && m.marker)
+    .map(m => m.marker.getLatLng());
+  const b = pts.length >= 2 ? L.latLngBounds(pts) : L.latLngBounds(GUATEMALA_FALLBACK_BOUNDS);
+  map.flyToBounds(b, { padding: [36, 36], maxZoom: 9, duration: 1.2 });
+}
 // Labels/leader lines temporarily hidden under an open popup or card panel.
 let popupHiddenLabels = [], popupHiddenLines = [];
 
@@ -3887,7 +3904,7 @@ function bindFilterEvents() {
       positionPillSlider(document.querySelector('#regionToggle'), null);
       applyFilters();
       if (regionFilter === 'guatemala') {
-        map.flyTo([14.9, -90.4], 7, { animate: true, duration: 1.2 });
+        flyToGuatemala();
       } else {
         map.flyToBounds(DEFAULT_MAP_BOUNDS, { ...DEFAULT_FIT_OPTIONS, duration: 1.2 });
       }
