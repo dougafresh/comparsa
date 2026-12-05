@@ -2544,7 +2544,10 @@ function flyToGuatemala() {
     .filter(m => m.ev && m.ev.country === 'Guatemala' && m.marker)
     .map(m => m.marker.getLatLng());
   const b = pts.length >= 2 ? L.latLngBounds(pts) : L.latLngBounds(GUATEMALA_FALLBACK_BOUNDS);
-  map.flyToBounds(b, { padding: [36, 36], maxZoom: 9, duration: 1.2 });
+  // Fit the pins, then step out half a zoom level so edge pins keep room
+  // for their labels (Doug, 2026-12-05: "a little wider").
+  const z = Math.min(9, map.getBoundsZoom(b, false, L.point(72, 72))) - 0.5;
+  map.flyTo(b.getCenter(), z, { duration: 1.2 });
 }
 // Labels/leader lines temporarily hidden under an open popup or card panel.
 let popupHiddenLabels = [], popupHiddenLines = [];
